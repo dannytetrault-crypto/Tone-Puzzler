@@ -14,9 +14,10 @@
 html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,sans-serif}
 body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom)}
 #stage{flex:1;display:flex;align-items:center;justify-content:center;min-height:0}
-svg{width:100%;max-width:min(100%,62vh);aspect-ratio:1;touch-action:none}
+svg{width:100%;max-width:min(100%,46vh);aspect-ratio:1;touch-action:none}
 #bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;padding:8px 0 10px;font-size:14px}
 button,select{background:#1a1830;color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14px}
+input:not([type=range]){background:#1a1830;color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:8px;font-size:14px;-webkit-user-select:text;user-select:text}
 button.on{background:#4a3f8f;border-color:#8a7fe0}
 input[type=range]{width:90px}
 #hint{text-align:center;color:var(--mut);font-size:12px;padding-bottom:6px}
@@ -31,10 +32,24 @@ text{pointer-events:none;fill:#fff;font-size:3.1px;text-anchor:middle}
 <label>Beat <input id="beat" type="range" min="1" max="40" value="6"> <b id="bv">6</b> Hz</label>
 <button id="stop">Stop all</button>
 </div>
-<div id="hint">Tap center for the root drone. Hold a note and tap others for chords, or use Latch. Binaural applies to the center drone (headphones).</div>
+<div id="bar">
+<span id="blks"></span>
+<button id="pk">Pick notes</button>
+<select id="pat"><option value="up">Up</option><option value="down">Down</option><option value="updown">Up &amp; down</option><option value="order">In order tapped</option><option value="random">Random</option><option value="widen">Widening spiral</option><option value="close">Closing spiral</option><option value="octspiral">Octave spiral</option></select>
+<label>Repeats <input id="rp" type="number" min="1" max="99" value="2" style="width:56px"></label>
+<label>Step ms <input id="tm" type="range" min="150" max="2000" value="700"></label>
+<button id="pb">▶ Block</button>
+</div>
+<div id="bar">
+<label>Song <input id="arr" value="ABA" style="width:96px;text-transform:uppercase"></label>
+<button id="ps">▶ Song</button>
+<button id="cut">Cut (no fade)</button>
+<label>Reverb <input id="rv" type="range" min="0" max="100" value="30"></label>
+</div>
+<div id="hint">Tap center for the root drone. Hold a note and tap others for chords, or use Latch. Binaural applies to the center drone (headphones). Pick notes: turn it on, tap circles to add or remove them from the current block (A to D), then press ▶ Block. Type an order like ABA and press ▶ Song.</div>
 <script>
 const NAMES=['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
-let ac,mg,root=9,oct=0,latch=false,bin=false,beat=6;
+let ac,mg,wet,root=9,oct=0,latch=false,bin=false,beat=6;
 const held=new Map(),ptr=new Map(),lvl=Array(13).fill(0),on=Array(13).fill(false);
 const base=()=>432*Math.pow(2,(root-9)/12);
 const ratio=k=>{let r=Math.pow(1.5,k);while(r>=2)r/=2;return r};
@@ -43,7 +58,10 @@ const okOct=o=>base()*Math.pow(2,o)>=20&&base()*2*Math.pow(2,o)<=16000;
 const $=id=>document.getElementById(id);
 function init(){if(ac){ac.resume();return}
  ac=new (window.AudioContext||window.webkitAudioContext)();
- const c=ac.createDynamicsCompressor();mg=ac.createGain();mg.gain.value=.6;mg.connect(c);c.connect(ac.destination);}
+ const c=ac.createDynamicsCompressor();mg=ac.createGain();mg.gain.value=.6;mg.connect(c);c.connect(ac.destination);
+ const cv=ac.createConvolver(),n=ac.sampleRate*3,ib=ac.createBuffer(2,n,ac.sampleRate);
+ for(let ch=0;ch<2;ch++){const d=ib.getChannelData(ch);for(let k=0;k<n;k++)d[k]=(Math.random()*2-1)*Math.pow(1-k/n,2.5)}
+ cv.buffer=ib;wet=ac.createGain();wet.gain.value=+$('rv').value/100;mg.connect(cv);cv.connect(wet);wet.connect(c);}
 function start(i){if(held.has(i))return;const f=freq(i),g=ac.createGain();g.gain.value=0;g.connect(mg);const oscs=[];
  const mk=(fr,pan)=>{const o=ac.createOscillator();o.frequency.value=fr;if(pan){const p=ac.createStereoPanner();p.pan.value=pan;o.connect(p);p.connect(g)}else o.connect(g);o.start();oscs.push(o)};
  if(i===0&&bin){mk(f-beat/2,-1);mk(f+beat/2,1)}else mk(f,0);
@@ -53,14 +71,18 @@ function stopAll(){[...held.keys()].forEach(stop)}
 // build mandala
 const s=$('s');let h='<circle cx="50" cy="50" r="36" fill="none" stroke="#2a2840" stroke-width=".4"/>';
 const pos=i=>{if(!i)return[50,50];const a=(i-1)*Math.PI/6-Math.PI/2;return[50+36*Math.cos(a),50+36*Math.sin(a)]};
-const col=(i,o)=>{const hue=i?280*Math.log2(ratio(i)):0;const L=Math.max(30,Math.min(78,52+o*4));return `hsl(${hue},80%,${L}%)`};
+const AN=[[396,0],[417,30],[528,55],[639,120],[741,215],[766,250],[785,280],[792,360]];
+function hue(f){for(const[t,h]of[[852,250],[963,280]]){const d=Math.log2(f/t);if(Math.abs(d-Math.round(d))<.004)return h}
+ let x=f;while(x>=792)x/=2;while(x<396)x*=2;
+ for(let k=0;k<AN.length-1;k++){const[a,h1]=AN[k],[b,h2]=AN[k+1];if(x<=b)return h1+(h2-h1)*Math.log(x/a)/Math.log(b/a)}return 0}
+const col=(i,o)=>`hsl(${hue(freq(i,0))},80%,${Math.max(30,Math.min(78,52+o*4))}%)`;
 function draw(){let t='';for(let i=0;i<13;i++){const[x,y]=pos(i),r=i?7.2:10.5,c=col(i,oct);
  t+=`<g data-i="${i}"><circle cx="${x}" cy="${y}" r="${r}" fill="${c}" fill-opacity=".18" stroke="${c}" stroke-width=".6"/>
  <circle id="g${i}" cx="${x}" cy="${y}" r="${r}" fill="${c}" fill-opacity="0"/>
  <text x="${x}" y="${y+1}">${Math.round(freq(i)*10)/10}</text></g>`}
- s.innerHTML=h+t;}
+ s.innerHTML=h+t;if(typeof B!=='undefined')mark();}
 function loop(){for(let i=0;i<13;i++){lvl[i]=on[i]?1:lvl[i]*.97;const g=$('g'+i);if(g)g.setAttribute('fill-opacity',(lvl[i]*.85).toFixed(3))}requestAnimationFrame(loop)}
-s.addEventListener('pointerdown',e=>{const el=e.target.closest('[data-i]');if(!el)return;init();const i=+el.dataset.i;ptr.set(e.pointerId,i);
+s.addEventListener('pointerdown',e=>{const el=e.target.closest('[data-i]');if(!el)return;init();const i=+el.dataset.i;ptr.set(e.pointerId,i);if(pick){const a=B[cur].sel,x=a.indexOf(i);x<0?a.push(i):a.splice(x,1);mark();blip(i,0);ptr.delete(e.pointerId);e.preventDefault();return}
  if(i===0||latch){held.has(i)?stop(i):start(i)}else start(i);e.preventDefault()});
 const up=e=>{const i=ptr.get(e.pointerId);if(i===undefined)return;ptr.delete(e.pointerId);if(i!==0&&!latch)stop(i)};
 addEventListener('pointerup',up);addEventListener('pointercancel',up);
@@ -75,7 +97,30 @@ const restartDrone=()=>{if(held.has(0)){stop(0);setTimeout(()=>start(0),60)}};
 $('bin').onclick=e=>{bin=!bin;e.target.classList.toggle('on',bin);restartDrone()};
 $('beat').oninput=e=>{beat=+e.target.value;$('bv').textContent=beat};
 $('beat').onchange=restartDrone;
-$('stop').onclick=stopAll;
-draw();loop();
+$('stop').onclick=()=>{playing=false;stopAll()};
+const B={};'ABCD'.split('').forEach(k=>B[k]={sel:[],pat:'up',reps:2});
+let cur='A',pick=false,cut=false,playing=false,step=700;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function mark(){s.querySelectorAll('[data-i]').forEach(g=>{const sl=B[cur].sel.includes(+g.dataset.i),c=g.firstElementChild;c.setAttribute('stroke-width',sl?1.8:.6);c.setAttribute('stroke-dasharray',sl?'1.6 1':'');c.setAttribute('fill-opacity',sl?.35:.18)})}
+function blip(i,o){const t=ac.currentTime,g=ac.createGain(),os=ac.createOscillator(),e=t+step/1000*1.2;os.frequency.value=freq(i,oct+o);os.connect(g);g.connect(mg);
+ g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.3,t+.04);g.gain.setTargetAtTime(0,e,cut?.03:.5);os.start(t);os.stop(e+(cut?.4:3.5));on[i]=true;setTimeout(()=>on[i]=false,step*.8)}
+function steps(b){const L=[...b.sel];if(!L.length)return[];let r=[...L].sort((a,c)=>freq(a)-freq(c)).map(i=>[i,0]);const n=r.length,p=b.pat;
+ if(p==='down')r.reverse();else if(p==='updown')r=r.concat(r.slice(1,-1).reverse());
+ else if(p==='order')r=L.map(i=>[i,0]);else if(p==='random')r.sort(()=>Math.random()-.5);
+ else if(p==='widen'||p==='close'){const m=(n-1)>>1,o=[r[m]];for(let d=1;d<n;d++){if(m+d<n)o.push(r[m+d]);if(m-d>=0)o.push(r[m-d])}r=p==='close'?o.reverse():o}
+ else if(p==='octspiral'){const o=[];for(let k=0;k<3;k++)r.forEach(([i])=>{if(freq(i,oct+k)<=16000)o.push([i,k])});r=o}
+ return r}
+async function run(list){init();playing=true;for(const k of list){const b=B[k];if(!b||!b.sel.length)continue;
+ for(let r=0;r<b.reps&&playing;r++)for(const[i,o]of steps(b)){if(!playing)break;blip(i,o);await sleep(step)}}playing=false}
+'ABCD'.split('').forEach(k=>{const b=document.createElement('button');b.textContent=k;b.onclick=()=>{cur=k;sync()};$('blks').append(b)});
+function sync(){[...$('blks').children].forEach(b=>b.classList.toggle('on',b.textContent===cur));$('pat').value=B[cur].pat;$('rp').value=B[cur].reps;mark()}
+$('pat').onchange=e=>B[cur].pat=e.target.value;$('rp').onchange=e=>B[cur].reps=Math.max(1,+e.target.value||1);
+$('tm').oninput=e=>step=+e.target.value;
+$('pk').onclick=e=>{pick=!pick;e.target.classList.toggle('on',pick)};
+$('cut').onclick=e=>{cut=!cut;e.target.classList.toggle('on',cut)};
+$('rv').oninput=e=>{if(wet)wet.gain.value=e.target.value/100};
+$('pb').onclick=()=>{if(!playing)run([cur])};
+$('ps').onclick=()=>{if(!playing)run($('arr').value.toUpperCase().split(''))};
+draw();sync();loop();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 </script></body></html>

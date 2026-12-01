@@ -1,0 +1,81 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>SOL Tones</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SOL Tones">
+<meta name="theme-color" content="#0b0b14">
+<style>
+:root{color-scheme:dark;--bg:#0b0b14;--fg:#e8e6f0;--mut:#8b88a0;--line:#2a2840}
+@media (prefers-color-scheme:light){:root{--bg:#0b0b14}}
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,sans-serif}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom)}
+#stage{flex:1;display:flex;align-items:center;justify-content:center;min-height:0}
+svg{width:100%;max-width:min(100%,62vh);aspect-ratio:1;touch-action:none}
+#bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;padding:8px 0 10px;font-size:14px}
+button,select{background:#1a1830;color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14px}
+button.on{background:#4a3f8f;border-color:#8a7fe0}
+input[type=range]{width:90px}
+#hint{text-align:center;color:var(--mut);font-size:12px;padding-bottom:6px}
+text{pointer-events:none;fill:#fff;font-size:3.1px;text-anchor:middle}
+</style></head><body>
+<div id="stage"><svg id="s" viewBox="0 0 100 100"></svg></div>
+<div id="bar">
+<label>Root <select id="root"></select></label>
+<span><button id="om">−</button> Oct <b id="ov">0</b> <button id="op">+</button></span>
+<button id="lat">Latch</button>
+<button id="bin">Binaural</button>
+<label>Beat <input id="beat" type="range" min="1" max="40" value="6"> <b id="bv">6</b> Hz</label>
+<button id="stop">Stop all</button>
+</div>
+<div id="hint">Tap center for the root drone. Hold a note and tap others for chords, or use Latch. Binaural applies to the center drone (headphones).</div>
+<script>
+const NAMES=['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
+let ac,mg,root=9,oct=0,latch=false,bin=false,beat=6;
+const held=new Map(),ptr=new Map(),lvl=Array(13).fill(0),on=Array(13).fill(false);
+const base=()=>432*Math.pow(2,(root-9)/12);
+const ratio=k=>{let r=Math.pow(1.5,k);while(r>=2)r/=2;return r};
+const freq=(i,o=oct)=>base()*(i?ratio(i):1)*Math.pow(2,o);
+const okOct=o=>base()*Math.pow(2,o)>=20&&base()*2*Math.pow(2,o)<=16000;
+const $=id=>document.getElementById(id);
+function init(){if(ac){ac.resume();return}
+ ac=new (window.AudioContext||window.webkitAudioContext)();
+ const c=ac.createDynamicsCompressor();mg=ac.createGain();mg.gain.value=.6;mg.connect(c);c.connect(ac.destination);}
+function start(i){if(held.has(i))return;const f=freq(i),g=ac.createGain();g.gain.value=0;g.connect(mg);const oscs=[];
+ const mk=(fr,pan)=>{const o=ac.createOscillator();o.frequency.value=fr;if(pan){const p=ac.createStereoPanner();p.pan.value=pan;o.connect(p);p.connect(g)}else o.connect(g);o.start();oscs.push(o)};
+ if(i===0&&bin){mk(f-beat/2,-1);mk(f+beat/2,1)}else mk(f,0);
+ g.gain.setTargetAtTime(.28,ac.currentTime,.03);held.set(i,{oscs,g});on[i]=true;}
+function stop(i){const h=held.get(i);if(!h)return;held.delete(i);on[i]=false;const t=ac.currentTime;h.g.gain.setTargetAtTime(0,t,.35);h.oscs.forEach(o=>o.stop(t+2.5));}
+function stopAll(){[...held.keys()].forEach(stop)}
+// build mandala
+const s=$('s');let h='<circle cx="50" cy="50" r="36" fill="none" stroke="#2a2840" stroke-width=".4"/>';
+const pos=i=>{if(!i)return[50,50];const a=(i-1)*Math.PI/6-Math.PI/2;return[50+36*Math.cos(a),50+36*Math.sin(a)]};
+const col=(i,o)=>{const hue=i?280*Math.log2(ratio(i)):0;const L=Math.max(30,Math.min(78,52+o*4));return `hsl(${hue},80%,${L}%)`};
+function draw(){let t='';for(let i=0;i<13;i++){const[x,y]=pos(i),r=i?7.2:10.5,c=col(i,oct);
+ t+=`<g data-i="${i}"><circle cx="${x}" cy="${y}" r="${r}" fill="${c}" fill-opacity=".18" stroke="${c}" stroke-width=".6"/>
+ <circle id="g${i}" cx="${x}" cy="${y}" r="${r}" fill="${c}" fill-opacity="0"/>
+ <text x="${x}" y="${y+1}">${Math.round(freq(i)*10)/10}</text></g>`}
+ s.innerHTML=h+t;}
+function loop(){for(let i=0;i<13;i++){lvl[i]=on[i]?1:lvl[i]*.97;const g=$('g'+i);if(g)g.setAttribute('fill-opacity',(lvl[i]*.85).toFixed(3))}requestAnimationFrame(loop)}
+s.addEventListener('pointerdown',e=>{const el=e.target.closest('[data-i]');if(!el)return;init();const i=+el.dataset.i;ptr.set(e.pointerId,i);
+ if(i===0||latch){held.has(i)?stop(i):start(i)}else start(i);e.preventDefault()});
+const up=e=>{const i=ptr.get(e.pointerId);if(i===undefined)return;ptr.delete(e.pointerId);if(i!==0&&!latch)stop(i)};
+addEventListener('pointerup',up);addEventListener('pointercancel',up);
+// controls
+NAMES.forEach((n,i)=>$('root').add(new Option(n,i,false,i===9)));
+$('root').onchange=e=>{stopAll();root=+e.target.value;if(!okOct(oct))oct=0;$('ov').textContent=oct;draw()};
+const setOct=d=>{const o=oct+d;if(!okOct(o))return;stopAll();oct=o;$('ov').textContent=oct;draw()};
+$('om').onclick=()=>setOct(-1);$('op').onclick=()=>setOct(1);
+$('lat').onclick=e=>{latch=!latch;e.target.classList.toggle('on',latch);if(!latch)[...held.keys()].filter(i=>i&&!ptr_has(i)).forEach(stop)};
+const ptr_has=i=>[...ptr.values()].includes(i);
+const restartDrone=()=>{if(held.has(0)){stop(0);setTimeout(()=>start(0),60)}};
+$('bin').onclick=e=>{bin=!bin;e.target.classList.toggle('on',bin);restartDrone()};
+$('beat').oninput=e=>{beat=+e.target.value;$('bv').textContent=beat};
+$('beat').onchange=restartDrone;
+$('stop').onclick=stopAll;
+draw();loop();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
